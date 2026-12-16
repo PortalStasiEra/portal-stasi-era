@@ -1,33 +1,51 @@
-name: Bangun dan rilis APK
-on: workflow_dispatch
+name: Rilis APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      versi:
+        description: 'Nomor versi rilis (angka, contoh 7). Harus lebih besar dari rilis sebelumnya.'
+        required: true
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.7 }
-      - name: Siapkan proyek
-        run: |
-          unzip -q PortalStasiEra_Android.zip
-          cd PortalStasiEra
-          sed -i "s#__REPO__#${GITHUB_REPOSITORY}#" app/src/main/res/values/strings.xml
-          sed -i "s#versionCode = 1#versionCode = ${{ github.run_number }}#" app/build.gradle.kts
-          sed -i "s#versionName = \"1.0\"#versionName = \"1.${{ github.run_number }}\"#" app/build.gradle.kts
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$GITHUB_WORKSPACE/stasi.jks"
-      - name: Bangun APK rilis
+        with:
+          gradle-version: '8.9'
+
+      - name: Ekstrak proyek
+        run: unzip -q PortalStasiEra_Android.zip
+
+      - name: Siapkan kunci penandatanganan
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/stasiera.keystore"
+
+      - name: Build APK rilis
         working-directory: PortalStasiEra
         env:
-          KEYSTORE_PATH: ${{ github.workspace }}/stasi.jks
+          KEYSTORE_PATH: ${{ runner.temp }}/stasiera.keystore
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: gradle assembleRelease -PverCode=${{ github.event.inputs.versi }} --no-daemon
+
+      - name: Siapkan berkas APK
+        run: cp PortalStasiEra/app/build/outputs/apk/release/app-release.apk PortalStasiEra.apk
+
       - name: Terbitkan rilis
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ github.run_number }}
-          name: PORTAL STASI ERA v${{ github.run_number }}
-          files: PortalStasiEra/app/build/outputs/apk/release/app-release.apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ github.event.inputs.versi }}" PortalStasiEra.apk \
+            --title "PORTAL STASI ERA v${{ github.event.inputs.versi }}" \
+            --notes "Pembaruan PORTAL STASI ERA. Ketuk Perbarui saat dialog muncul."
