@@ -1,33 +1,56 @@
-name: Bangun dan rilis APK
-on: workflow_dispatch
+name: Build dan Rilis APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      versi:
+        description: "Nomor rilis (angka saja, harus lebih besar dari rilis sebelumnya), contoh 2"
+        required: true
+        default: "2"
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.7 }
-      - name: Siapkan proyek
+
+      - name: Ekstrak proyek dari ZIP
         run: |
-          unzip -q PortalStasiEra_Android.zip
-          cd PortalStasiEra
-          sed -i "s#__REPO__#${GITHUB_REPOSITORY}#" app/src/main/res/values/strings.xml
-          sed -i "s#versionCode = 1#versionCode = ${{ github.run_number }}#" app/build.gradle.kts
-          sed -i "s#versionName = \"1.0\"#versionName = \"1.${{ github.run_number }}\"#" app/build.gradle.kts
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$GITHUB_WORKSPACE/stasi.jks"
-      - name: Bangun APK rilis
+          if [ -f PortalStasiEra_Android_Natal.zip ]; then unzip -q -o PortalStasiEra_Android_Natal.zip; fi
+          test -d PortalStasiEra/app || { echo "Folder PortalStasiEra/app tidak ditemukan. Unggah PortalStasiEra_Android_Natal.zip ke repo."; exit 1; }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Isi nomor versi dan nama repositori
+        working-directory: PortalStasiEra
+        run: |
+          sed -i "s/versionCode = [0-9]*/versionCode = ${{ inputs.versi }}/; s/versionName = \"[^\"]*\"/versionName = \"${{ inputs.versi }}\"/" app/build.gradle.kts
+          sed -i "s#__REPO__#${{ github.repository }}#" app/src/main/res/values/strings.xml
+
+      - name: Siapkan kunci tanda tangan
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/portal.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/portal.jks" >> "$GITHUB_ENV"
+
+      - name: Build APK
         working-directory: PortalStasiEra
         env:
-          KEYSTORE_PATH: ${{ github.workspace }}/stasi.jks
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon
-      - name: Terbitkan rilis
+
+      - name: Buat rilis
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
-          name: PORTAL STASI ERA v${{ github.run_number }}
-          files: PortalStasiEra/app/build/outputs/apk/release/app-release.apk
+          tag_name: v${{ inputs.versi }}
+          name: Portal Stasi Era v${{ inputs.versi }}
+          files: PortalStasiEra/app/build/outputs/apk/release/*.apk
